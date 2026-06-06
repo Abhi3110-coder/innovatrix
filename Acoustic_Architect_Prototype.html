@@ -1,0 +1,619 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Acoustic Architect - Spatial AR HUD</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        obsidian: '#0a0a0c',
+                        glass: 'rgba(255, 255, 255, 0.03)',
+                        glassBorder: 'rgba(255, 255, 255, 0.1)',
+                        neonCyan: '#00F0FF',
+                        neonMagenta: '#FF00FF',
+                        neonBlue: '#0055FF',
+                    },
+                    boxShadow: {
+                        'glass': '0 8px 32px 0 rgba(0, 0, 0, 0.37)',
+                        'neon-cyan': '0 0 15px rgba(0, 240, 255, 0.4), inset 0 0 10px rgba(0, 240, 255, 0.2)',
+                        'neon-magenta': '0 0 15px rgba(255, 0, 255, 0.4), inset 0 0 10px rgba(255, 0, 255, 0.2)',
+                        'neon-blue': '0 0 15px rgba(0, 85, 255, 0.4), inset 0 0 10px rgba(0, 85, 255, 0.2)',
+                    },
+                    backgroundImage: {
+                        'room': "url('https://images.unsplash.com/photo-1598928506311-c55ded91a20c?q=80&w=2070&auto=format&fit=crop')",
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;700&display=swap');
+        
+        body, html {
+            font-family: 'Outfit', sans-serif;
+            background-color: #000;
+            margin: 0;
+            padding: 0;
+            overflow: hidden; /* Prevent scrolling for AR view */
+            color: white;
+            height: 100%;
+            width: 100%;
+        }
+
+        .glass-panel {
+            background: rgba(15, 15, 18, 0.45);
+            backdrop-filter: blur(24px);
+            -webkit-backdrop-filter: blur(24px);
+            border: 1px solid rgba(255, 255, 255, 0.08);
+            box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.5);
+        }
+
+        .glass-panel-hover:hover {
+            background: rgba(25, 25, 30, 0.55);
+            border-color: rgba(255, 255, 255, 0.2);
+        }
+
+        /* 3D Spatial Grid Overlay */
+        .grid-perspective {
+            perspective: 1000px;
+            width: 100vw;
+            height: 100vh;
+            position: absolute;
+            top: 0;
+            left: 0;
+            pointer-events: none;
+            overflow: hidden;
+            z-index: 10;
+        }
+
+        .grid-plane {
+            width: 200vw;
+            height: 200vh;
+            position: absolute;
+            bottom: -50vh;
+            left: -50vw;
+            background-image: 
+                linear-gradient(rgba(0, 240, 255, 0.15) 1px, transparent 1px),
+                linear-gradient(90deg, rgba(0, 240, 255, 0.15) 1px, transparent 1px);
+            background-size: 80px 80px;
+            transform: rotateX(75deg);
+            transform-origin: bottom center;
+            animation: gridMove 8s linear infinite;
+            mask-image: linear-gradient(to top, rgba(0,0,0,1) 0%, rgba(0,0,0,0) 60%);
+            -webkit-mask-image: linear-gradient(to top, rgba(0,0,0,1) 0%, rgba(0,0,0,0) 60%);
+        }
+
+        @keyframes gridMove {
+            0% { transform: rotateX(75deg) translateY(0); }
+            100% { transform: rotateX(75deg) translateY(80px); }
+        }
+
+        /* Custom Scrollbar for docking */
+        ::-webkit-scrollbar {
+            height: 4px;
+            width: 4px;
+        }
+        ::-webkit-scrollbar-track {
+            background: rgba(0,0,0,0.3);
+            border-radius: 10px;
+        }
+        ::-webkit-scrollbar-thumb {
+            background: rgba(255, 255, 255, 0.2);
+            border-radius: 10px;
+        }
+        ::-webkit-scrollbar-thumb:hover {
+            background: rgba(0, 240, 255, 0.6);
+        }
+
+        .hide-scrollbar::-webkit-scrollbar {
+            display: none;
+        }
+        .hide-scrollbar {
+            -ms-overflow-style: none;
+            scrollbar-width: none;
+        }
+    </style>
+    <!-- React & ReactDOM -->
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.development.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+    <!-- Framer Motion -->
+    <script src="https://unpkg.com/framer-motion@10.16.4/dist/framer-motion.js"></script>
+    <!-- Babel for JSX compilation in browser -->
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+</head>
+<body>
+    <div id="root"></div>
+
+    <script type="text/babel" data-type="module">
+        const { useState, useEffect, useRef } = React;
+        const { motion, AnimatePresence } = window.Motion;
+
+        // --- Lucide React (Raw SVG Replacements for standalone usage) ---
+        const Icons = {
+            Activity: (props) => <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" {...props}><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline></svg>,
+            Cpu: (props) => <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" {...props}><rect x="4" y="4" width="16" height="16" rx="2" ry="2"></rect><rect x="9" y="9" width="6" height="6"></rect><line x1="9" y1="1" x2="9" y2="4"></line><line x1="15" y1="1" x2="15" y2="4"></line><line x1="9" y1="20" x2="9" y2="23"></line><line x1="15" y1="20" x2="15" y2="23"></line><line x1="20" y1="9" x2="23" y2="9"></line><line x1="20" y1="14" x2="23" y2="14"></line><line x1="1" y1="9" x2="4" y2="9"></line><line x1="1" y1="14" x2="4" y2="14"></line></svg>,
+            Crosshair: (props) => <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" {...props}><circle cx="12" cy="12" r="10"></circle><line x1="22" y1="12" x2="18" y2="12"></line><line x1="6" y1="12" x2="2" y2="12"></line><line x1="12" y1="6" x2="12" y2="2"></line><line x1="12" y1="22" x2="12" y2="18"></line></svg>,
+            Layers: (props) => <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" {...props}><polygon points="12 2 2 7 12 12 22 7 12 2"></polygon><polyline points="2 12 12 17 22 12"></polyline><polyline points="2 17 12 22 22 17"></polyline></svg>,
+            History: (props) => <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" {...props}><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path><polyline points="3 3 3 8 8 8"></polyline><polyline points="12 7 12 12 15 15"></polyline></svg>,
+            ShieldAlert: (props) => <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" {...props}><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>,
+            Volume2: (props) => <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" {...props}><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path><path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path></svg>,
+            Box: (props) => <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" {...props}><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path><polyline points="3.27 6.96 12 12.01 20.73 6.96"></polyline><line x1="12" y1="22.08" x2="12" y2="12"></line></svg>,
+            Settings: (props) => <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" {...props}><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>
+        };
+
+        // --- Core Floating Panels ---
+
+        const TopHUD = () => {
+            const [isRayTracing, setIsRayTracing] = useState(true);
+            const [metrics, setMetrics] = useState({ rt60: 1.24, dsp_load: 42 });
+
+            useEffect(() => {
+                const interval = setInterval(() => {
+                    fetch('/api/metrics')
+                        .then(res => res.json())
+                        .then(data => {
+                            setMetrics({ rt60: data.rt60, dsp_load: data.dsp_load });
+                        })
+                        .catch(err => console.log("Backend offline, using local data."));
+                }, 1000);
+                return () => clearInterval(interval);
+            }, []);
+
+            const handleToggleRayTracing = () => {
+                const newState = !isRayTracing;
+                setIsRayTracing(newState);
+                fetch('/api/settings', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ is_ray_tracing: newState })
+                }).catch(e => {});
+            };
+
+            return (
+                <motion.div 
+                    initial={{ y: -100, opacity: 0 }}
+                    animate={{ y: 0, opacity: 1 }}
+                    transition={{ type: "spring", stiffness: 120, damping: 20 }}
+                    className="fixed top-6 left-1/2 -translate-x-1/2 z-50 w-full max-w-3xl px-4"
+                >
+                    <div className="glass-panel rounded-full py-3 px-8 flex items-center justify-between shadow-neon-cyan/10">
+                        <div className="flex items-center space-x-8">
+                            <div className="flex items-center space-x-3">
+                                <Icons.Activity className="text-neonCyan w-6 h-6 animate-pulse" />
+                                <div>
+                                    <div className="text-[10px] text-neonCyan/70 uppercase tracking-[0.2em] font-semibold">Est RT60</div>
+                                    <div className="text-2xl font-bold text-white tracking-tight leading-none mt-1">{metrics.rt60}<span className="text-sm text-gray-500 ml-1 font-normal">s</span></div>
+                                </div>
+                            </div>
+                            <div className="h-10 w-px bg-white/10"></div>
+                            <div className="flex items-center space-x-3">
+                                <Icons.Cpu className="text-neonMagenta w-6 h-6" />
+                                <div>
+                                    <div className="text-[10px] text-neonMagenta/70 uppercase tracking-[0.2em] font-semibold">DSP Load</div>
+                                    <div className="flex items-center space-x-3 mt-1">
+                                        <div className="text-lg font-bold text-white leading-none">{metrics.dsp_load}%</div>
+                                        <div className="w-20 h-1.5 bg-black/50 rounded-full overflow-hidden border border-white/5">
+                                            <motion.div 
+                                                className="h-full bg-gradient-to-r from-neonMagenta to-neonCyan"
+                                                animate={{ width: ["40%", "45%", "42%", "48%", "42%"] }}
+                                                transition={{ duration: 3, repeat: Infinity, ease: "easeInOut" }}
+                                            />
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        {/* Fluid Toggle Switch */}
+                        <div className="flex items-center bg-black/40 rounded-full p-1 cursor-pointer border border-white/5 backdrop-blur-md" 
+                             onClick={handleToggleRayTracing}>
+                            <div className="relative flex items-center">
+                                <motion.div 
+                                    className="absolute inset-y-0 left-0 bg-gradient-to-r from-neonCyan/40 to-neonBlue/40 rounded-full shadow-neon-cyan"
+                                    animate={{ 
+                                        x: isRayTracing ? 0 : "100%",
+                                        width: isRayTracing ? "120px" : "130px"
+                                    }}
+                                    transition={{ type: "spring", stiffness: 300, damping: 25 }}
+                                />
+                                <div className={`relative px-4 py-2 text-xs font-semibold z-10 transition-colors duration-300 ${isRayTracing ? 'text-white' : 'text-gray-500 hover:text-gray-300'}`}>
+                                    GA Ray Tracing
+                                </div>
+                                <div className={`relative px-4 py-2 text-xs font-semibold z-10 transition-colors duration-300 ${!isRayTracing ? 'text-white' : 'text-gray-500 hover:text-gray-300'}`}>
+                                    Statistical Tail
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </motion.div>
+            );
+        };
+
+        const BottomDock = () => {
+            const [activeMaterial, setActiveMaterial] = useState(null);
+            const [isReticleActive, setIsReticleActive] = useState(false);
+
+            const handleMaterialSelect = (id) => {
+                setActiveMaterial(id);
+                fetch('/api/settings', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ active_material: id })
+                }).catch(e => {});
+            };
+
+            const materials = [
+                { id: 1, name: 'Minimalist Apt', icon: Icons.Box, color: 'text-white', glow: 'shadow-white' },
+                { id: 2, name: 'Carpeted Bed', icon: Icons.Layers, color: 'text-neonMagenta', glow: 'shadow-neon-magenta' },
+                { id: 3, name: 'Industrial Loft', icon: Icons.Settings, color: 'text-neonCyan', glow: 'shadow-neon-cyan' },
+                { id: 4, name: 'Studio Room', icon: Icons.Volume2, color: 'text-neonBlue', glow: 'shadow-neon-blue' },
+            ];
+
+            return (
+                <motion.div 
+                    initial={{ y: 100, opacity: 0 }}
+                    animate={{ y: 0, opacity: 1 }}
+                    transition={{ type: "spring", stiffness: 100, damping: 20, delay: 0.2 }}
+                    className="fixed bottom-8 left-1/2 -translate-x-1/2 z-50 flex items-center space-x-6"
+                >
+                    <div className="glass-panel rounded-2xl p-2 flex space-x-2 overflow-x-auto max-w-[80vw] hide-scrollbar border border-white/10 shadow-2xl">
+                        {materials.map((mat) => (
+                            <motion.button
+                                key={mat.id}
+                                whileHover={{ scale: 1.05, y: -2 }}
+                                whileTap={{ scale: 0.95 }}
+                                onClick={() => handleMaterialSelect(mat.id)}
+                                className={`relative p-4 rounded-xl flex flex-col items-center space-y-3 min-w-[100px] transition-all duration-300
+                                    ${activeMaterial === mat.id ? 'bg-white/10 border-t border-white/20' : 'hover:bg-white/5 border-t border-transparent'}`}
+                            >
+                                {activeMaterial === mat.id && (
+                                    <motion.div layoutId="dock-highlight" className={`absolute inset-0 bg-gradient-to-b from-white/5 to-transparent rounded-xl pointer-events-none ${mat.glow}/10`} />
+                                )}
+                                <mat.icon className={`w-7 h-7 ${mat.color} ${activeMaterial === mat.id ? 'drop-shadow-lg' : 'opacity-70'}`} />
+                                <span className={`text-[10px] uppercase font-bold tracking-wider ${activeMaterial === mat.id ? 'text-white' : 'text-gray-400'}`}>
+                                    {mat.name}
+                                </span>
+                            </motion.button>
+                        ))}
+                    </div>
+
+                    <div className="relative">
+                        <AnimatePresence>
+                            {isReticleActive && (
+                                <motion.div 
+                                    initial={{ opacity: 0, scale: 0.8, y: 10 }}
+                                    animate={{ opacity: 1, scale: 1, y: 0 }}
+                                    exit={{ opacity: 0, scale: 0.8, y: 10 }}
+                                    className="absolute bottom-[calc(100%+1rem)] left-1/2 -translate-x-1/2 glass-panel rounded-xl p-2 flex flex-col space-y-1 min-w-[160px] shadow-neon-cyan/20 border border-neonCyan/30"
+                                >
+                                    <div className="px-3 py-2 text-[10px] text-neonCyan uppercase tracking-widest font-bold mb-1">Material Override</div>
+                                    <button className="px-3 py-2 text-sm font-medium hover:bg-white/10 rounded-lg transition-colors text-left flex items-center space-x-3">
+                                        <div className="w-3 h-3 rounded-full bg-blue-300 shadow-[0_0_8px_rgba(147,197,253,0.8)]"></div><span>Heavy Glass</span>
+                                    </button>
+                                    <button className="px-3 py-2 text-sm font-medium hover:bg-white/10 rounded-lg transition-colors text-left flex items-center space-x-3">
+                                        <div className="w-3 h-3 rounded-full bg-orange-300 shadow-[0_0_8px_rgba(253,186,116,0.8)]"></div><span>Drywall / Gypsum</span>
+                                    </button>
+                                    <button className="px-3 py-2 text-sm font-medium hover:bg-white/10 rounded-lg transition-colors text-left flex items-center space-x-3">
+                                        <div className="w-3 h-3 rounded-full bg-gray-400 shadow-[0_0_8px_rgba(156,163,175,0.8)]"></div><span>Exposed Concrete</span>
+                                    </button>
+                                </motion.div>
+                            )}
+                        </AnimatePresence>
+
+                        <motion.button
+                            whileHover={{ scale: 1.1, rotate: 90 }}
+                            whileTap={{ scale: 0.9 }}
+                            onClick={() => setIsReticleActive(!isReticleActive)}
+                            className={`p-5 rounded-full shadow-lg border backdrop-blur-xl transition-all duration-300 flex items-center justify-center
+                                ${isReticleActive 
+                                    ? 'bg-neonCyan/20 border-neonCyan shadow-neon-cyan text-white' 
+                                    : 'glass-panel text-neonCyan hover:text-white border-white/10'}`}
+                        >
+                            <Icons.Crosshair className="w-7 h-7" />
+                        </motion.button>
+                    </div>
+                </motion.div>
+            );
+        };
+
+        const RightSidebar = ({ solverActive, setSolverActive }) => {
+            const [expanded, setExpanded] = useState(null);
+
+            const toggleExpand = (id) => {
+                setExpanded(expanded === id ? null : id);
+            };
+
+            const handleSolverToggle = () => {
+                const newState = !solverActive;
+                setSolverActive(newState);
+                fetch('/api/settings', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ solver_active: newState })
+                }).catch(e => {});
+            };
+
+            const handleImpulseChange = (e) => {
+                fetch('/api/settings', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ impulse_response: e.target.value })
+                }).catch(e => {});
+            };
+
+            const handleLoopbackChange = (e) => {
+                fetch('/api/settings', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ loopback_cap: parseInt(e.target.value) })
+                }).catch(e => {});
+            };
+
+            return (
+                <motion.div 
+                    initial={{ x: 100, opacity: 0 }}
+                    animate={{ x: 0, opacity: 1 }}
+                    transition={{ type: "spring", stiffness: 100, damping: 20, delay: 0.4 }}
+                    className="fixed right-6 top-1/2 -translate-y-1/2 z-50 flex flex-col space-y-4"
+                >
+                    {/* Tool 1: Inverse Treatment Solver */}
+                    <div className="relative flex items-center justify-end">
+                        <AnimatePresence>
+                            {expanded === 'solver' && (
+                                <motion.div 
+                                    initial={{ opacity: 0, x: 20, width: 0 }}
+                                    animate={{ opacity: 1, x: 0, width: 240 }}
+                                    exit={{ opacity: 0, x: 20, width: 0 }}
+                                    className="absolute right-full mr-4 glass-panel rounded-2xl p-5 overflow-hidden border border-neonCyan/30 shadow-neon-cyan/20"
+                                >
+                                    <div className="w-52">
+                                        <div className="flex items-center space-x-2 mb-4">
+                                            <Icons.Layers className="w-4 h-4 text-neonCyan" />
+                                            <h3 className="text-xs text-white uppercase tracking-widest font-bold">Treatment Solver</h3>
+                                        </div>
+                                        <p className="text-[11px] text-gray-400 mb-4 leading-relaxed">Projects optimal placement for 2x2 acoustic panels based on room modes.</p>
+                                        <div className="flex items-center justify-between bg-black/40 p-3 rounded-xl border border-white/5">
+                                            <span className="text-sm font-medium text-white">Heatmap Overlay</span>
+                                            <button 
+                                                onClick={handleSolverToggle}
+                                                className={`w-11 h-6 rounded-full transition-colors relative ${solverActive ? 'bg-neonCyan shadow-[0_0_10px_rgba(0,240,255,0.6)]' : 'bg-gray-700'}`}
+                                            >
+                                                <motion.div 
+                                                    className="w-5 h-5 bg-white rounded-full absolute top-0.5 shadow-sm"
+                                                    animate={{ left: solverActive ? '1.35rem' : '0.125rem' }}
+                                                    transition={{ type: "spring", stiffness: 500, damping: 30 }}
+                                                />
+                                            </button>
+                                        </div>
+                                    </div>
+                                </motion.div>
+                            )}
+                        </AnimatePresence>
+                        <motion.button 
+                            whileHover={{ scale: 1.1 }}
+                            whileTap={{ scale: 0.9 }}
+                            onClick={() => toggleExpand('solver')}
+                            className={`p-4 rounded-full glass-panel transition-all duration-300
+                                ${expanded === 'solver' || solverActive ? 'border-neonCyan bg-neonCyan/10 shadow-neon-cyan text-white' : 'text-gray-400 glass-panel-hover border-white/10'}`}
+                        >
+                            <Icons.Layers className="w-6 h-6" />
+                        </motion.button>
+                    </div>
+
+                    {/* Tool 2: Acoustic Time Travel */}
+                    <div className="relative flex items-center justify-end">
+                        <AnimatePresence>
+                            {expanded === 'time' && (
+                                <motion.div 
+                                    initial={{ opacity: 0, x: 20, width: 0 }}
+                                    animate={{ opacity: 1, x: 0, width: 240 }}
+                                    exit={{ opacity: 0, x: 20, width: 0 }}
+                                    className="absolute right-full mr-4 glass-panel rounded-2xl p-5 overflow-hidden border border-neonMagenta/30 shadow-neon-magenta/20"
+                                >
+                                    <div className="w-52">
+                                        <div className="flex items-center space-x-2 mb-4">
+                                            <Icons.History className="w-4 h-4 text-neonMagenta" />
+                                            <h3 className="text-xs text-white uppercase tracking-widest font-bold">Time Travel</h3>
+                                        </div>
+                                        <p className="text-[11px] text-gray-400 mb-4 leading-relaxed">Swap current room's sonic impulse response instantly.</p>
+                                        <div className="relative">
+                                            <select onChange={handleImpulseChange} className="w-full bg-black/60 border border-white/10 rounded-xl p-3 text-sm text-white focus:outline-none focus:border-neonMagenta appearance-none cursor-pointer">
+                                                <option>Current Room (Default)</option>
+                                                <option>The Concertgebouw</option>
+                                                <option>Sistine Chapel</option>
+                                                <option>Abbey Road Studio 2</option>
+                                            </select>
+                                            <div className="absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none text-neonMagenta">
+                                                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="6 9 12 15 18 9"></polyline></svg>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </motion.div>
+                            )}
+                        </AnimatePresence>
+                        <motion.button 
+                            whileHover={{ scale: 1.1 }}
+                            whileTap={{ scale: 0.9 }}
+                            onClick={() => toggleExpand('time')}
+                            className={`p-4 rounded-full glass-panel transition-all duration-300
+                                ${expanded === 'time' ? 'border-neonMagenta bg-neonMagenta/10 shadow-neon-magenta text-white' : 'text-gray-400 glass-panel-hover border-white/10'}`}
+                        >
+                            <Icons.History className="w-6 h-6" />
+                        </motion.button>
+                    </div>
+
+                    {/* Tool 3: Loopback Protect */}
+                    <div className="relative flex items-center justify-end">
+                        <AnimatePresence>
+                            {expanded === 'loopback' && (
+                                <motion.div 
+                                    initial={{ opacity: 0, x: 20, width: 0 }}
+                                    animate={{ opacity: 1, x: 0, width: 240 }}
+                                    exit={{ opacity: 0, x: 20, width: 0 }}
+                                    className="absolute right-full mr-4 glass-panel rounded-2xl p-5 overflow-hidden border border-neonBlue/30 shadow-neon-blue/20"
+                                >
+                                    <div className="w-52">
+                                        <div className="flex items-center space-x-2 mb-4">
+                                            <Icons.ShieldAlert className="w-4 h-4 text-neonBlue" />
+                                            <h3 className="text-xs text-white uppercase tracking-widest font-bold">Loopback Protect</h3>
+                                        </div>
+                                        <p className="text-[11px] text-gray-400 mb-4 leading-relaxed">Cap wet/dry mix of mic loopback to prevent feedback spikes.</p>
+                                        
+                                        <div className="bg-black/40 p-3 rounded-xl border border-white/5">
+                                            <input type="range" min="0" max="100" defaultValue="75" onChange={handleLoopbackChange} className="w-full accent-neonBlue cursor-pointer h-1 bg-gray-700 rounded-lg appearance-none" />
+                                            <div className="flex justify-between text-[10px] text-gray-400 mt-2 font-bold uppercase tracking-wider">
+                                                <span>Dry</span>
+                                                <span className="text-neonBlue">75% Wet</span>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </motion.div>
+                            )}
+                        </AnimatePresence>
+                        <motion.button 
+                            whileHover={{ scale: 1.1 }}
+                            whileTap={{ scale: 0.9 }}
+                            onClick={() => toggleExpand('loopback')}
+                            className={`p-4 rounded-full glass-panel transition-all duration-300
+                                ${expanded === 'loopback' ? 'border-neonBlue bg-neonBlue/10 shadow-neon-blue text-white' : 'text-gray-400 glass-panel-hover border-white/10'}`}
+                        >
+                            <Icons.ShieldAlert className="w-6 h-6" />
+                        </motion.button>
+                    </div>
+                </motion.div>
+            );
+        };
+
+        const GridOverlay = () => {
+            return (
+                <div className="grid-perspective">
+                    <div className="grid-plane"></div>
+                </div>
+            );
+        };
+
+        const HeatmapOverlay = ({ active }) => {
+            return (
+                <AnimatePresence>
+                    {active && (
+                        <motion.div 
+                            initial={{ opacity: 0 }}
+                            animate={{ opacity: 1 }}
+                            exit={{ opacity: 0 }}
+                            transition={{ duration: 0.8 }}
+                            className="absolute inset-0 z-20 pointer-events-none"
+                            style={{
+                                background: 'radial-gradient(circle at 35% 45%, rgba(0, 240, 255, 0.15) 0%, transparent 25%), radial-gradient(circle at 75% 65%, rgba(255, 0, 255, 0.15) 0%, transparent 25%)'
+                            }}
+                        >
+                            {/* Simulated 2x2 panel markers floating in 3D space */}
+                            <motion.div 
+                                initial={{ scale: 0, opacity: 0, y: 20 }}
+                                animate={{ scale: 1, opacity: 1, y: 0 }}
+                                exit={{ scale: 0, opacity: 0 }}
+                                transition={{ delay: 0.3, type: 'spring', damping: 12 }}
+                                className="absolute top-[40%] left-[30%] w-32 h-32 border-2 border-neonCyan bg-neonCyan/10 backdrop-blur-sm rounded-xl shadow-neon-cyan flex flex-col items-center justify-center transform perspective-1000 rotate-y-12 rotate-x-6"
+                            >
+                                <Icons.Box className="w-6 h-6 text-neonCyan mb-2 opacity-80" />
+                                <span className="text-xs font-bold text-white tracking-widest bg-black/40 px-2 py-1 rounded">2x2 PANEL</span>
+                                <span className="text-[9px] text-neonCyan mt-1">+92% Absorption</span>
+                            </motion.div>
+                            
+                            <motion.div 
+                                initial={{ scale: 0, opacity: 0, y: 20 }}
+                                animate={{ scale: 1, opacity: 1, y: 0 }}
+                                exit={{ scale: 0, opacity: 0 }}
+                                transition={{ delay: 0.5, type: 'spring', damping: 12 }}
+                                className="absolute top-[60%] left-[70%] w-32 h-32 border-2 border-neonMagenta bg-neonMagenta/10 backdrop-blur-sm rounded-xl shadow-neon-magenta flex flex-col items-center justify-center transform perspective-1000 -rotate-y-12 -rotate-x-6"
+                            >
+                                <Icons.Box className="w-6 h-6 text-neonMagenta mb-2 opacity-80" />
+                                <span className="text-xs font-bold text-white tracking-widest bg-black/40 px-2 py-1 rounded">2x2 PANEL</span>
+                                <span className="text-[9px] text-neonMagenta mt-1">+85% Absorption</span>
+                            </motion.div>
+                        </motion.div>
+                    )}
+                </AnimatePresence>
+            );
+        }
+
+        const App = () => {
+            const [solverActive, setSolverActive] = useState(false);
+            const videoRef = useRef(null);
+
+            useEffect(() => {
+                if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+                    navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } })
+                        .then((stream) => {
+                            if (videoRef.current) {
+                                videoRef.current.srcObject = stream;
+                            }
+                        })
+                        .catch((err) => {
+                            console.error("Error accessing camera:", err);
+                        });
+                }
+            }, []);
+
+            return (
+                <div className="relative w-full h-screen bg-obsidian overflow-hidden selection:bg-neonCyan/30">
+                    {/* Real-time Camera Background */}
+                    <video 
+                        ref={videoRef} 
+                        autoPlay 
+                        playsInline 
+                        muted 
+                        className="absolute inset-0 w-full h-full object-cover opacity-60 scale-105 transform origin-center"
+                    ></video>
+                    
+                    {/* Vignette & Depth Color Grading */}
+                    <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,_var(--tw-gradient-stops))] from-transparent via-obsidian/60 to-obsidian pointer-events-none"></div>
+                    
+                    {/* Subtle noise texture for AR realism */}
+                    <div className="absolute inset-0 opacity-[0.03] pointer-events-none mix-blend-overlay" style={{backgroundImage: 'url("data:image/svg+xml,%3Csvg viewBox=%220 0 200 200%22 xmlns=%22http://www.w3.org/2000/svg%22%3E%3Cfilter id=%22noiseFilter%22%3E%3CfeTurbulence type=%22fractalNoise%22 baseFrequency=%220.65%22 numOctaves=%223%22 stitchTiles=%22stitch%22/%3E%3C/filter%3E%3Crect width=%22100%25%22 height=%22100%25%22 filter=%22url(%23noiseFilter)%22/%3E%3C/svg%3E")'}}></div>
+                    
+                    <GridOverlay />
+                    <HeatmapOverlay active={solverActive} />
+                    
+                    <TopHUD />
+                    <RightSidebar solverActive={solverActive} setSolverActive={setSolverActive} />
+                    <BottomDock />
+
+                    {/* Central AR Targeting Reticle */}
+                    <motion.div 
+                        initial={{ opacity: 0, scale: 0.5 }}
+                        animate={{ opacity: 0.4, scale: 1 }}
+                        transition={{ duration: 2, ease: "easeOut" }}
+                        className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 pointer-events-none z-10 flex items-center justify-center"
+                    >
+                        <div className="relative w-24 h-24">
+                            {/* Outer brackets */}
+                            <div className="absolute top-0 left-0 w-4 h-4 border-t-2 border-l-2 border-white/30 rounded-tl"></div>
+                            <div className="absolute top-0 right-0 w-4 h-4 border-t-2 border-r-2 border-white/30 rounded-tr"></div>
+                            <div className="absolute bottom-0 left-0 w-4 h-4 border-b-2 border-l-2 border-white/30 rounded-bl"></div>
+                            <div className="absolute bottom-0 right-0 w-4 h-4 border-b-2 border-r-2 border-white/30 rounded-br"></div>
+                            
+                            {/* Center dot */}
+                            <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-1.5 h-1.5 bg-neonCyan rounded-full shadow-neon-cyan opacity-80"></div>
+                            
+                            {/* Scanning line animation */}
+                            <motion.div 
+                                animate={{ y: [0, 96, 0] }}
+                                transition={{ duration: 4, repeat: Infinity, ease: "linear" }}
+                                className="absolute top-0 left-0 right-0 h-[1px] bg-gradient-to-r from-transparent via-neonCyan to-transparent opacity-50"
+                            />
+                        </div>
+                    </motion.div>
+                </div>
+            );
+        };
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
